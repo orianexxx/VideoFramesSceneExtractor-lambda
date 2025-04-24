@@ -137,6 +137,66 @@ python advanced.py --workers 2 --output-dir custom_frames
 | Configuration | Fixed | Command-line arguments |
 | Processing speed | Slower | Faster with parallel workers |
 
+## Running Test Configurations (tests.sh)
+
+The repository includes a `tests.sh` script that demonstrates different detector configurations. This script runs the advanced implementation with various parameters to showcase different scene detection approaches.
+
+```bash
+# Run all test configurations
+bash tests.sh
+```
+
+### Detector Types and Thresholds
+
+#### --detector content
+Uses the ContentDetector, which analyzes the content of frames to detect scene changes based on visual differences between consecutive frames. It's the most versatile detector, effective for most types of cuts and transitions in standard video content.
+
+#### --threshold 25.0 (for ContentDetector)
+Sets the threshold for content difference between frames. Lower values (like 25.0) make the detector more sensitive, catching subtle scene changes. Higher values would only detect more dramatic visual changes. For ContentDetector, this represents the level of content change required to trigger a scene cut.
+
+#### --detector threshold
+Uses the ThresholdDetector, which flags a cut whenever the count of pixels that change by more than a small amount between frames exceeds your threshold value. This can be more robust to gradual brightness shifts or camera noise than pure per-pixel averaging.
+
+#### --threshold 10.0 (for ThresholdDetector)
+Sets that pixel-count cutoff to 10.0. In practice, this means "if at least 10% of the pixels in the frame differ by your detector's internal per-pixel delta, call it a cut." (Adjusting this up/down makes the detector more/less sensitive to motion.)
+
+#### --detector histogram
+Uses the HistogramDetector, which compares color histograms between frames to detect changes. This detector is especially good at catching gradual transitions like fades, dissolves, and wipes that other detectors might miss.
+
+#### --threshold 0.3 (for HistogramDetector)
+Sets the threshold for histogram difference between frames. This low value (0.3) allows detection of subtle color distribution changes, making it ideal for catching gradual transitions. For HistogramDetector, the threshold represents the delta in color histogram required to identify a scene transition.
+
+### General Parameters
+
+#### --min-scene-len 30
+Requires each detected scene to last at least 30 frames before it's accepted.
+
+At 30 fps, that's 1 second.
+
+Any candidate cut that would produce a scene shorter than 30 frames is discarded, merging it with its neighbors.
+
+This filters out any jarring "flashes" or very rapid cuts under 1 second, so your extracted frames represent only the longer, more meaningful shots.
+
+#### --workers 1
+Runs everything single-threaded (one process). Useful if you want strictly ordered logs or avoid parallel I/O on a spinning disk.
+
+Setting this higher (e.g., --workers 4) would process multiple videos simultaneously, utilizing more CPU cores for faster overall processing.
+
+#### --output-dir [name]
+Writes all per-video subfolders (and their 0.jpg, 1.jpg, etc.) under the folder named [name]/ instead of the default output/.
+
+In the test script, each detector configuration uses its own named output directory (content/, threshold/, or histogram/), making it easy to compare results.
+
+### Test Configurations
+
+The test script runs three different configurations:
+
+1. **Content detector** with high sensitivity (threshold=25.0) for detecting detailed visual changes
+2. **Threshold detector** with medium sensitivity (threshold=10.0) for detecting significant pixel changes
+3. **Histogram detector** with high sensitivity (threshold=0.3) for detecting gradual transitions
+
+Each configuration uses the same minimum scene length (30 frames) and single-threaded processing to ensure comparable results.
+
 ## Technical Notes
 
 - Both scripts require a `videos` directory in the same location as the script
