@@ -9,7 +9,7 @@ python advanced.py \
 # 2) Threshold detector, medium sensitivity, longer scenes
 python advanced.py \
   --detector threshold \
-  --threshold 10.0 \
+  --threshold 5.0 \
   --min-scene-len 30 \
   --workers 1 \
   --output-dir threshold
