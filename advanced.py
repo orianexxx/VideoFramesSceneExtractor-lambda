@@ -78,7 +78,6 @@ def extract_key_frames(video_path: str, args):
     video_name = os.path.splitext(os.path.basename(video_path))[0]
     out_dir = os.path.join(args.output_dir, video_name)
     os.makedirs(out_dir, exist_ok=True)
-
     # Choose detector instance
     if args.detector == "content":
         detector = ContentDetector(threshold=args.threshold, min_scene_len=args.min_scene_len)
@@ -86,20 +85,17 @@ def extract_key_frames(video_path: str, args):
         detector = ThresholdDetector(threshold=args.threshold, min_scene_len=args.min_scene_len)
     else:  # histogram
         detector = HistogramDetector(threshold=args.threshold, min_scene_len=args.min_scene_len)
-
     # Perform scene detection (new API; no VideoManager)
     try:
         scenes = detect(video_path, detector, show_progress=False)
     except Exception as e:
         logging.error("Scene detection failed for %s: %s", video_name, e)
         scenes = []
-
     # Open with OpenCV for frame extraction
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
         logging.error("Failed to open video %s", video_name)
         return
-
     # Fallback: if no scenes, extract a single mid‐point frame
     if not scenes:
         total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
@@ -115,7 +111,6 @@ def extract_key_frames(video_path: str, args):
             logging.warning("Video %s has no frames, skipping.", video_name)
         cap.release()
         return
-
     # For each detected scene, pick and save the sharpest frame
     for idx, (start_tc, end_tc) in enumerate(scenes):
         start_f = start_tc.get_frames()
@@ -127,7 +122,6 @@ def extract_key_frames(video_path: str, args):
             logging.warning("Could not read frame %d from %s", best_frame, video_name)
             continue
         cv2.imwrite(os.path.join(out_dir, f"{idx}.jpg"), frame)
-
     cap.release()
     logging.info("Done %s: %d frames extracted", video_name, len(scenes))
 
@@ -137,10 +131,8 @@ def main():
         format="%(asctime)s [%(levelname)s] %(message)s",
         level=logging.INFO
     )
-
     input_dir = 'videos'
     os.makedirs(args.output_dir, exist_ok=True)
-
     video_files = [
         os.path.join(input_dir, fn)
         for fn in os.listdir(input_dir)
@@ -149,19 +141,17 @@ def main():
     if not video_files:
         logging.warning("No .mp4 files found in %s", input_dir)
         return
-
     logging.info(
         "Processing %d videos with %d workers (detector=%s, threshold=%.2f, min_scene_len=%d)...",
         len(video_files), args.workers, args.detector,
         args.threshold, args.min_scene_len
     )
-
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
         futures = [pool.submit(extract_key_frames, path, args) for path in video_files]
-        for _ in tqdm(futures, desc="Videos", unit="video"):
+        for _ in tqdm(futures, desc="Extracting key frames", unit="video"):
             _.result()
-
     logging.info("All done!")
+
 
 if __name__ == "__main__":
     main()
