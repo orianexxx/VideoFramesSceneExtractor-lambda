@@ -6,7 +6,7 @@ A Python toolset for extracting key frames from videos based on scene detection.
 
 ## Overview
 
-Both scripts analyze videos to detect scene changes and extract representative frames from each scene. They use PySceneDetect for scene detection and OpenCV for frame extraction and processing.
+Both scripts analyze videos to detect scene changes and extract representative frames from each scene. They use [PySceneDetect](https://www.scenedetect.com/features/) for scene detection and OpenCV for frame extraction and processing.
 
 ## Requirements
 
