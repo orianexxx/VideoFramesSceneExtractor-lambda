@@ -76,7 +76,7 @@ def pick_sharpest_frame(cap: cv2.VideoCapture, start_frame: int, end_frame: int)
 
 def extract_key_frames(video_path: str, args):
     video_name = os.path.splitext(os.path.basename(video_path))[0]
-    out_dir = os.path.join(args.output_dir, video_name)
+    out_dir = os.path.join('output/advanced', args.output_dir, video_name)
     os.makedirs(out_dir, exist_ok=True)
     # Choose detector instance
     if args.detector == "content":

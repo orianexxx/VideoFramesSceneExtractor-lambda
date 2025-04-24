@@ -3,7 +3,7 @@
 """
 Script to extract the most significant frames (one per detected scene) from all MP4 videos in a "videos" folder.
 Uses PySceneDetect for scene detection and OpenCV for frame extraction.
-Outputs images for each video under an "output/<video_name>" directory, named 0.jpg, 1.jpg, ...
+Outputs images for each video under an "output/simple/<video_name>" directory, named 0.jpg, 1.jpg, ...
 """
 import os
 import cv2
@@ -50,7 +50,7 @@ def extract_key_frames(video_path, output_dir):
 
 def main():
     input_dir = 'videos'
-    output_dir = 'output'
+    output_dir = 'output/simple'
     os.makedirs(output_dir, exist_ok=True)
     for filename in os.listdir(input_dir):
         if not filename.lower().endswith('.mp4'):

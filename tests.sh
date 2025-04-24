@@ -4,7 +4,7 @@ python advanced.py \
   --threshold 25.0 \
   --min-scene-len 30 \
   --workers 1 \
-  --output-dir output_content
+  --output-dir content
 
 # 2) Threshold detector, medium sensitivity, longer scenes
 python advanced.py \
@@ -12,7 +12,7 @@ python advanced.py \
   --threshold 10.0 \
   --min-scene-len 30 \
   --workers 1 \
-  --output-dir output_threshold
+  --output-dir threshold
 
 # 3) Histogram detector, catching fades/dissolves
 python advanced.py \
@@ -20,4 +20,4 @@ python advanced.py \
   --threshold 0.3 \
   --min-scene-len 30 \
   --workers 1 \
-  --output-dir output_histogram
+  --output-dir histogram
