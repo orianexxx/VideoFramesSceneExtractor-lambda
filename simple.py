@@ -19,7 +19,7 @@ def extract_key_frames(video_path, output_dir):
     # Open video and set up scene manager
     video_stream = open_video(video_path)
     scene_manager = SceneManager()
-    scene_manager.add_detector(ContentDetector())
+    scene_manager.add_detector(ContentDetector(threshold=10.0))
     # Perform scene detection
     scene_manager.detect_scenes(video_stream)
     scene_list = scene_manager.get_scene_list()
