@@ -2,10 +2,11 @@
 
 """
 Script to extract the most significant frames (one per detected scene) from all MP4 videos in the "videos" folder.
-Uses PySceneDetect (v0.6+) for scene detection via the `detect()` helper, and OpenCV for frame extraction.
+Uses PySceneDetect (v0.6+) for scene detection via the `detect()` helper and OpenCV for frame extraction.
 Selects the sharpest frame in each scene via variance of the Laplacian.
-Outputs images for each video under "output/<video_name>/", named 0.jpg, 1.jpg, ...
-Supports parallel processing, progress bars, and configurable parameters via CLI.
+If no scenes are detected, falls back to extracting a single mid‐point frame.
+Outputs images for each video under "<output_dir>/<video_name>/", named 0.jpg, 1.jpg, ...
+Supports three detectors (content, threshold, histogram), parallel processing, progress bars, and configurable parameters via CLI.
 """
 
 import os
@@ -16,31 +17,41 @@ import numpy as np
 from concurrent.futures import ProcessPoolExecutor
 from tqdm import tqdm
 from scenedetect import detect
-from scenedetect.detectors import ContentDetector, ThresholdDetector
+from scenedetect.detectors import ContentDetector, ThresholdDetector, HistogramDetector
 
 def parse_args():
     p = argparse.ArgumentParser(
-        description="Extract one key frame per scene from all MP4s in ./videos into ./output")
+        description="Extract one key frame per scene from all MP4s in ./videos into a specified output folder"
+    )
     p.add_argument(
         "--detector",
-        choices=["content", "threshold"],
+        choices=["content", "threshold", "histogram"],
         default="content",
-        help="Which PySceneDetect detector to use")
+        help="Which PySceneDetect detector to use"
+    )
     p.add_argument(
         "--threshold",
         type=float,
         default=30.0,
-        help="Sensitivity threshold for scene detection (lower = more scenes)")
-    p.add_argument(
-        "--workers",
-        type=int,
-        default=os.cpu_count(),
-        help="Number of parallel worker processes to use")
+        help="Sensitivity threshold (lower = more scenes)"
+    )
     p.add_argument(
         "--min-scene-len",
         type=int,
         default=1,
         help="Minimum number of frames per scene (default 1 to catch very short cuts)"
+    )
+    p.add_argument(
+        "--workers",
+        type=int,
+        default=os.cpu_count(),
+        help="Number of parallel worker processes to use"
+    )
+    p.add_argument(
+        "--output-dir",
+        dest="output_dir",
+        default="output",
+        help="Base folder where per-video subfolders will be created"
     )
     return p.parse_args()
 
@@ -65,27 +76,46 @@ def pick_sharpest_frame(cap: cv2.VideoCapture, start_frame: int, end_frame: int)
 
 def extract_key_frames(video_path: str, args):
     video_name = os.path.splitext(os.path.basename(video_path))[0]
-    out_dir = os.path.join('output', video_name)
+    out_dir = os.path.join(args.output_dir, video_name)
     os.makedirs(out_dir, exist_ok=True)
+
     # Choose detector instance
     if args.detector == "content":
         detector = ContentDetector(threshold=args.threshold, min_scene_len=args.min_scene_len)
-    else:
+    elif args.detector == "threshold":
         detector = ThresholdDetector(threshold=args.threshold, min_scene_len=args.min_scene_len)
-    # Perform scene detection (uses new API; no VideoManager)
+    else:  # histogram
+        detector = HistogramDetector(threshold=args.threshold, min_scene_len=args.min_scene_len)
+
+    # Perform scene detection (new API; no VideoManager)
     try:
         scenes = detect(video_path, detector, show_progress=False)
     except Exception as e:
         logging.error("Scene detection failed for %s: %s", video_name, e)
-        return
-    if not scenes:
-        logging.info("No scenes detected for %s, skipping.", video_name)
-        return
+        scenes = []
+
     # Open with OpenCV for frame extraction
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
         logging.error("Failed to open video %s", video_name)
         return
+
+    # Fallback: if no scenes, extract a single mid‐point frame
+    if not scenes:
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        if total > 0:
+            mid = total // 2
+            cap.set(cv2.CAP_PROP_POS_FRAMES, mid)
+            ret, frame = cap.read()
+            if ret:
+                out_path = os.path.join(out_dir, "0.jpg")
+                cv2.imwrite(out_path, frame)
+                logging.info("Fallback: extracted mid‐point frame for %s", video_name)
+        else:
+            logging.warning("Video %s has no frames, skipping.", video_name)
+        cap.release()
+        return
+
     # For each detected scene, pick and save the sharpest frame
     for idx, (start_tc, end_tc) in enumerate(scenes):
         start_f = start_tc.get_frames()
@@ -97,9 +127,9 @@ def extract_key_frames(video_path: str, args):
             logging.warning("Could not read frame %d from %s", best_frame, video_name)
             continue
         cv2.imwrite(os.path.join(out_dir, f"{idx}.jpg"), frame)
+
     cap.release()
     logging.info("Done %s: %d frames extracted", video_name, len(scenes))
-
 
 def main():
     args = parse_args()
@@ -107,9 +137,10 @@ def main():
         format="%(asctime)s [%(levelname)s] %(message)s",
         level=logging.INFO
     )
-    input_dir  = 'videos'
-    output_dir = 'output'
-    os.makedirs(output_dir, exist_ok=True)
+
+    input_dir = 'videos'
+    os.makedirs(args.output_dir, exist_ok=True)
+
     video_files = [
         os.path.join(input_dir, fn)
         for fn in os.listdir(input_dir)
@@ -118,11 +149,18 @@ def main():
     if not video_files:
         logging.warning("No .mp4 files found in %s", input_dir)
         return
-    logging.info("Processing %d videos with %d workers...", len(video_files), args.workers)
+
+    logging.info(
+        "Processing %d videos with %d workers (detector=%s, threshold=%.2f, min_scene_len=%d)...",
+        len(video_files), args.workers, args.detector,
+        args.threshold, args.min_scene_len
+    )
+
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
         futures = [pool.submit(extract_key_frames, path, args) for path in video_files]
         for _ in tqdm(futures, desc="Videos", unit="video"):
             _.result()
+
     logging.info("All done!")
 
 if __name__ == "__main__":
