@@ -1,12 +1,5 @@
-# Exclude assets
-*.mp4
-*.jpg
-*.png
-*.jpeg
-*.gif
-*.bmp
-*.tiff
-ignore/
+# Exclude output
+output/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
