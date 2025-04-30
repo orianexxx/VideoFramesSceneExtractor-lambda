@@ -74,23 +74,57 @@ The Lambda function expects SQS messages in the following format:
 }
 ```
 
-## Processing Flow
+## Lambda Function Workflow
 
-1. **Validation**
-   - Check remaining Lambda execution time
-   - Verify video status in Supabase
-   - Validate input parameters
+The Lambda function processes videos through several distinct steps:
 
-2. **Video Processing**
-   - Download video from S3
-   - Detect scenes using PySceneDetect
-   - Extract representative frames
-   - Upload frames to S3
+### 1. Record Processing Initialization
+- Receives SQS event containing video records
+- Parses the record body to extract `shortcode` and `platform`
+- Sets up logging context with the video's shortcode
+- Checks remaining Lambda execution time to prevent timeouts
 
-3. **Status Updates**
-   - Track processing status in Supabase
-   - Record any errors or failures
-   - Update frame count on success
+### 2. Video Status Verification
+- Queries Supabase to check video status:
+  - `is_downloaded`: Confirms video exists in S3
+  - `is_extracted`: Prevents duplicate processing
+- Skips processing if video isn't downloaded or already extracted
+- Records status in extraction_errors table if needed
+
+### 3. Video Download
+- Constructs S3 key path: `{platform}/{code}/video.mp4`
+- Downloads video to temporary local storage
+- Implements retry logic with configurable attempts
+- Verifies download success before proceeding
+
+### 4. Frame Extraction
+- Detects scene changes using PySceneDetect:
+  - Uses ContentDetector with configurable threshold
+  - Identifies major visual transitions
+- Selects representative frames:
+  - Takes middle frame from each detected scene
+  - Falls back to evenly-spaced frames if scene count < MIN_FRAMES
+- Saves frames as JPEG files in temporary directory
+
+### 5. Frame Upload
+- Uploads extracted frames to S3:
+  - Destination path: `{platform}/{code}/frames/{index}.jpg`
+  - Uses parallel upload with ThreadPoolExecutor
+  - Implements retry logic for failed uploads
+- Cleans up temporary files after upload
+
+### 6. Status Updates
+- Updates Supabase on successful extraction:
+  - Sets `is_extracted = true`
+  - Records the number of extracted frames
+- Records any errors in extraction_errors table
+- Cleans up all temporary files and resources
+
+### 7. Concurrency Handling
+- Processes multiple videos in parallel
+- Respects CONCURRENCY_LIMIT setting
+- Aggregates results from all processed videos
+- Returns comprehensive status report
 
 ## Testing
 
