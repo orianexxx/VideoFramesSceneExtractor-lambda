@@ -12,7 +12,7 @@ Usage:
 
 import os
 import json
-from lambda_function import handler
+from lambda_function import lambda_handler
 
 def test_bulk_extraction():
     # List of known shortcodes for bulk test
@@ -34,7 +34,7 @@ def test_bulk_extraction():
     ]
     event = {"Records": records}
     print("Running bulk extraction test...")
-    result = handler(event, None)
+    result = lambda_handler(event, None)
     print(json.dumps(result, indent=2))
 
 
@@ -48,7 +48,7 @@ def test_single_extraction():
     }
     event = {"Records": [record]}
     print("Running single extraction test...")
-    result = handler(event, None)
+    result = lambda_handler(event, None)
     print(json.dumps(result, indent=2))
 
 

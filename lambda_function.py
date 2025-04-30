@@ -256,7 +256,7 @@ def process_record(record: Dict[str, Any], context) -> Dict[str, Any]:
 
 # ─── Lambda Entry Point ─────────────────────────────────────────────────────
 
-def handler(event, context):
+def lambda_handler(event, context):
     records = event.get('Records', [])
     results = []
     with ThreadPoolExecutor(max_workers=CONCURRENCY_LIMIT) as executor:
