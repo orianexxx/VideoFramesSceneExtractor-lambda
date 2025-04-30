@@ -1,5 +1,8 @@
 #!/bin/bash
 
+# Exit on any error
+set -e
+
 # Configuration
 ACCOUNT_ID="509399609859"
 AWS_REGION="us-east-1"
@@ -45,12 +48,14 @@ export DOCKER_CLI_EXPERIMENTAL=enabled
 echo -e "${YELLOW}Building Docker image...${NC}"
 if ! docker build --platform linux/amd64 --tag ${IMAGE_NAME} .; then
   echo "Error: Docker build failed"
+  exit 1
 fi
 
 # Save Docker image to tar file
 echo -e "${YELLOW}Saving Docker image to tar file...${NC}"
 if ! docker save -o ${IMAGE_NAME}.tar ${IMAGE_NAME}:latest; then
   echo "Error: Failed to save Docker image"
+  exit 1
 fi
 
 # Remove local Docker image to ensure a clean load
@@ -61,6 +66,7 @@ docker rmi ${IMAGE_NAME}:latest || true
 echo -e "${YELLOW}Loading Docker image from tar file...${NC}"
 if ! docker load -i ${IMAGE_NAME}.tar; then
   echo "Error: Failed to load Docker image"
+  exit 1
 fi
 
 # Tag and push image to ECR
@@ -71,6 +77,7 @@ echo -e "${YELLOW}Target image: ${ECR_REPO}:latest${NC}"
 # Ensure the source image exists
 if ! docker image inspect ${IMAGE_NAME}:latest >/dev/null 2>&1; then
   echo "Error: Source image ${IMAGE_NAME}:latest does not exist"
+  exit 1
 fi
 
 # Remove any existing tags for the target image
@@ -79,6 +86,7 @@ docker rmi "${ECR_REPO}:latest" 2>/dev/null || true
 # Tag the image with proper validation
 if ! docker tag "${IMAGE_NAME}:latest" "${ECR_REPO}:latest"; then
   echo "Error: Failed to tag image"
+  exit 1
 fi
 
 # Push with timeout
@@ -86,9 +94,11 @@ echo -e "${YELLOW}Pushing image to ECR (this may take a few minutes)...${NC}"
 if ! timeout 3000 docker push "${ECR_REPO}:latest"; then
   if [ $? -eq 124 ]; then
     echo "Error: Docker push timed out after 50 minutes"
+    exit 1
   else
     echo "Error: Failed to push image to ECR"
     docker push "${ECR_REPO}:latest"
+    exit 1
   fi
 fi
 
