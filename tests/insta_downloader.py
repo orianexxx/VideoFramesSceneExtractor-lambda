@@ -6,7 +6,7 @@ from pathlib import Path
 from lib.logs import log, print_dict
 
 class InstagramVideoDownloader:
-  def __init__(self, download_dir: str = "instagram_videos", resolution: int = 720, debug: bool = False):
+  def __init__(self, download_dir: str = "videos", resolution: int = 720, debug: bool = False):
     """
     Initializes the downloader with a target resolution.
 
@@ -83,16 +83,13 @@ if __name__ == "__main__":
   resolution = 480
   debug_mode = True
 
-  monitored_downloader = InstagramVideoDownloader(download_dir="tmp/monitored", resolution=resolution, debug=debug_mode)
-  watched_downloader = InstagramVideoDownloader(download_dir="tmp/watched", resolution=resolution, debug=debug_mode)
+  monitored_downloader = InstagramVideoDownloader(download_dir="videos", resolution=resolution, debug=debug_mode)
 
   async def download_both():
     # Create tasks to ensure they start in parallel
     monitored_task = asyncio.create_task(monitored_downloader.download_instagram_videos(instagram_shortcodes))
-    watched_task = asyncio.create_task(watched_downloader.download_instagram_videos(instagram_shortcodes))
-
     # Wait for both tasks to complete
-    monitored_summary, watched_summary = await asyncio.gather(monitored_task, watched_task)
+    monitored_summary, watched_summary = await asyncio.gather(monitored_task)
     return monitored_summary, watched_summary
 
   monitored_summary, watched_summary = asyncio.run(download_both())

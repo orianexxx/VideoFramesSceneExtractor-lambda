@@ -10,8 +10,8 @@ import cv2
 from scenedetect import open_video, SceneManager
 from scenedetect.detectors import ContentDetector
 
-# Minimum number of frames to extract per video
-MIN_FRAMES = 3
+MIN_FRAMES = 3 # Minimum number of frames to extract per video
+THRESHOLD = 8.0 # PySceneContentDetector threshold
 
 def extract_key_frames(video_path, output_dir):
     # Prepare output directory for this video
@@ -22,7 +22,7 @@ def extract_key_frames(video_path, output_dir):
     # Open video and set up scene manager
     video_stream = open_video(video_path)
     scene_manager = SceneManager()
-    scene_manager.add_detector(ContentDetector(threshold=27.0))
+    scene_manager.add_detector(ContentDetector(threshold=THRESHOLD))
     
     # Perform scene detection
     scene_manager.detect_scenes(video_stream)
