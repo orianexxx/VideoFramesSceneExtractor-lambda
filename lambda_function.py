@@ -11,6 +11,7 @@ from typing import List, Tuple, Optional, Dict, Any
 from scenedetect import open_video, SceneManager
 from scenedetect.detectors import ContentDetector
 from supabase import create_client
+from botocore.exceptions import ClientError
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from logging import LoggerAdapter, Filter, StreamHandler, Formatter
 from dotenv import load_dotenv
@@ -128,6 +129,18 @@ def update_supabase_extracted(code: str, frame_count: int) -> None:
 
 # ─── S3 Helpers ───────────────────────────────────────────────────────────────
 
+def s3_video_exists(platform: str, code: str) -> bool:
+    key = f"{platform}/{code}/video.mp4"
+    try:
+        s3_client.head_object(Bucket=S3_BUCKET_VIDEOS, Key=key)
+        return True
+    except ClientError as e:
+        err = e.response['Error']['Code']
+        if err in ('404', 'NoSuchKey'):
+            return False
+        # Any other error (5xx, permission, timeouts…) bubble up
+        raise
+
 def download_video(platform: str, code: str) -> Optional[str]:
     log = get_logger(code)
     key = f"{platform}/{code}/video.mp4"
@@ -136,15 +149,15 @@ def download_video(platform: str, code: str) -> Optional[str]:
         os.close(fd)
         try:
             s3_client.download_file(S3_BUCKET_VIDEOS, key, tmp_path)
-            log.info(f"📥 Downloaded {key} (attempt {attempt})")
+            log.info(f"📥 Downloaded s3://{S3_BUCKET_VIDEOS}/{key} (attempt {attempt})")
             return tmp_path
         except Exception as e:
-            log.debug(f"[deep] download attempt {attempt} failed: {e}")
+            log.error(f"Attempt {attempt} to download s3://{S3_BUCKET_VIDEOS}/{key} failed: {e}")
             if os.path.exists(tmp_path):
                 os.remove(tmp_path)
             if attempt < S3_RETRIES:
                 time.sleep(S3_RETRY_DELAY / 1000.0)
-    log.error(f"❌ All download attempts failed for {key}")
+    log.error(f"❌ All download attempts failed for s3://{S3_BUCKET_VIDEOS}/{key}")
     return None
 
 def upload_frames(local_paths: List[str], platform: str, code: str) -> bool:
@@ -164,7 +177,6 @@ def upload_frames(local_paths: List[str], platform: str, code: str) -> bool:
                     time.sleep(S3_RETRY_DELAY / 1000.0)
         log.error(f"❌ All upload attempts failed for {key}")
         return False
-
     with ThreadPoolExecutor(max_workers=S3_UPLOAD_THREADS) as pool:
         futures = {pool.submit(_upload, p): p for p in local_paths}
         for f in as_completed(futures):
@@ -218,23 +230,41 @@ def process_record(record: Dict[str, Any], context) -> Dict[str, Any]:
         body     = json.loads(record.get('body', '{}'))
         code     = body['shortcode']
         platform = body['platform']
+        log      = get_logger(code)
     except Exception:
         return {'status': 'error', 'message': 'Invalid record body'}
-    log = get_logger(code)
+    # 1) Does the video exist at all?
+    try:
+        exists = s3_video_exists(platform, code)
+    except Exception as e:
+        log.error(f"Transient S3 head_object error: {e}")
+        return {'status': 'skipped', 'shortcode': code, 'message': 'S3 check error'}
+    if not exists:
+        log.info("❌ Video really missing; marking is_downloaded=False")
+        # only overwrite if it was previously True
+        supabase.table('insta_content') \
+               .update({'is_downloaded': False}) \
+               .eq('code', code) \
+               .eq('is_downloaded', True) \
+               .execute()
+        return {'status': 'skipped', 'shortcode': code, 'message': 'Not found'}
+    # 2) Now safe to download (object definitely exists)
+    video_path = download_video(platform, code)
+    if not video_path:
+        log.error("❌ download_file failed (but object exists); skipping update")
+        return {'status': 'skipped', 'shortcode': code, 'message': 'Download error'}
+    # 3) Proceed with your existing flow
     log.info("ℹ️ Processing record")
     if context and context.get_remaining_time_in_millis() < MIN_REMAINING_MS:
         log.warning("⚠️ Low time, skipping record")
         return {'status': 'skipped', 'shortcode': code, 'message': 'Lambda timeout buffer'}
+
     downloaded, extracted = fetch_video_info(code)
     if not downloaded:
         store_supabase_extraction_error(code, "Not downloaded")
         return {'status': 'skipped', 'shortcode': code, 'message': 'Not downloaded'}
     if extracted:
         return {'status': 'skipped', 'shortcode': code, 'message': 'Already extracted'}
-    video_path = download_video(platform, code)
-    if not video_path:
-        update_supabase_download_status(code)
-        return {'status': 'skipped', 'shortcode': code, 'message': 'Video missing'}
     tmp_dir = tempfile.mkdtemp()
     try:
         frames = extract_key_frames(video_path, tmp_dir, context)
@@ -249,10 +279,8 @@ def process_record(record: Dict[str, Any], context) -> Dict[str, Any]:
         return {'status': 'error', 'shortcode': code, 'message': str(e)}
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
-        try:
-            os.remove(video_path)
-        except:
-            pass
+        try: os.remove(video_path)
+        except: pass
 
 # ─── Lambda Entry Point ─────────────────────────────────────────────────────
 
