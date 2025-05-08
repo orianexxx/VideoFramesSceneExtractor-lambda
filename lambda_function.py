@@ -17,20 +17,25 @@ from supabase import create_client
 from logging import LoggerAdapter, Filter, StreamHandler, Formatter
 from dotenv import load_dotenv
 
+# ─── Load & Validate Environment ─────────────────────────────────────────────
 load_dotenv()
 
-# ─── Configuration ───────────────────────────────────────────────────────────
 AWS_REGION         = os.getenv('AWS_REGION', 'us-east-1')
-S3_BUCKET_VIDEOS   = os.getenv('S3_BUCKET_VIDEOS', 'oriane-contents')
-S3_BUCKET_FRAMES   = os.getenv('S3_BUCKET_FRAMES', 'oriane-contents')
-S3_RETRIES         = int(os.getenv('S3_RETRIES', '3'))
-S3_RETRY_DELAY     = int(os.getenv('S3_RETRY_DELAY', '1000'))   # ms
-S3_CONNECT_TIMEOUT = int(os.getenv('S3_CONNECT_TIMEOUT', '10'))  # s
-S3_READ_TIMEOUT    = int(os.getenv('S3_READ_TIMEOUT', '60'))     # s
-S3_UPLOAD_THREADS  = int(os.getenv('S3_UPLOAD_THREADS', '4'))
-
+S3_BUCKET_VIDEOS   = os.getenv('S3_BUCKET_VIDEOS')
+S3_BUCKET_FRAMES   = os.getenv('S3_BUCKET_FRAMES')
 SUPABASE_URL       = os.getenv('SUPABASE_URL')
 SUPABASE_KEY       = os.getenv('SUPABASE_KEY')
+
+if not all([S3_BUCKET_VIDEOS, S3_BUCKET_FRAMES, SUPABASE_URL, SUPABASE_KEY]):
+    raise RuntimeError("Missing one of required env vars: "
+                       "S3_BUCKET_VIDEOS, S3_BUCKET_FRAMES, SUPABASE_URL, SUPABASE_KEY")
+
+# Optional tuning
+S3_RETRIES         = int(os.getenv('S3_RETRIES', '3'))
+S3_RETRY_DELAY_MS  = int(os.getenv('S3_RETRY_DELAY', '1000'))
+S3_CONNECT_TIMEOUT = int(os.getenv('S3_CONNECT_TIMEOUT', '10'))
+S3_READ_TIMEOUT    = int(os.getenv('S3_READ_TIMEOUT', '60'))
+S3_UPLOAD_THREADS  = int(os.getenv('S3_UPLOAD_THREADS', '4'))
 
 MIN_FRAMES         = int(os.getenv('MIN_FRAMES', '3'))
 SCENE_THRESHOLD    = float(os.getenv('SCENE_THRESHOLD', '27.0'))
@@ -38,19 +43,16 @@ SCENE_THRESHOLD    = float(os.getenv('SCENE_THRESHOLD', '27.0'))
 CONCURRENCY_LIMIT  = int(os.getenv('CONCURRENCY_LIMIT', '2'))
 MIN_REMAINING_MS   = int(os.getenv('MIN_REMAINING_MS', '60000'))
 
-DEBUG              = os.getenv('DEBUG', 'true').lower()      == 'true'
+DEBUG              = os.getenv('DEBUG', 'true').lower() == 'true'
 DEBUG_DEEP         = os.getenv('DEBUG_DEEP', 'false').lower() == 'true'
 
-if not SUPABASE_URL or not SUPABASE_KEY:
-    raise RuntimeError("SUPABASE_URL and SUPABASE_KEY must be set")
-
 # ─── Clients & Logging ────────────────────────────────────────────────────────
-s3_config = botocore.config.Config(
+botocore_cfg = botocore.config.Config(
     retries={'max_attempts': S3_RETRIES, 'mode': 'standard'},
     connect_timeout=S3_CONNECT_TIMEOUT,
-    read_timeout=S3_READ_TIMEOUT
+    read_timeout=S3_READ_TIMEOUT,
 )
-s3_client = boto3.client('s3', region_name=AWS_REGION, config=s3_config)
+s3_client = boto3.client('s3', region_name=AWS_REGION, config=botocore_cfg)
 supabase  = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 root_logger = logging.getLogger()
@@ -63,8 +65,7 @@ else:
 
 class ShortcodeFilter(Filter):
     def filter(self, record):
-        if not hasattr(record, 'shortcode'):
-            record.shortcode = '-'
+        record.shortcode = getattr(record, 'shortcode', '-')
         return True
 
 handler = StreamHandler()
@@ -80,20 +81,18 @@ def get_logger(shortcode: Optional[str] = None) -> LoggerAdapter:
 def fetch_video_info(code: str) -> Tuple[bool, bool]:
     log = get_logger(code)
     try:
-        resp = (
-            supabase.table('insta_content')
-                    .select('is_downloaded,is_extracted')
-                    .eq('code', code)
-                    .maybe_single()
-                    .execute()
-        )
+        resp = (supabase.table('insta_content')
+                          .select('is_downloaded,is_extracted')
+                          .eq('code', code)
+                          .maybe_single()
+                          .execute())
         row = resp.data
-        if row is None:
-            log.info("❌ No record found")
+        if not row:
+            log.info("No record found")
             return False, False
-        return bool(row.get('is_downloaded')), bool(row.get('is_extracted'))
+        return bool(row['is_downloaded']), bool(row['is_extracted'])
     except Exception as e:
-        log.error(f"❌ Supabase fetch error: {e}")
+        log.error(f"Supabase fetch error: {e}")
         return False, False
 
 def update_supabase_extracted(code: str, frame_count: int) -> None:
@@ -103,9 +102,9 @@ def update_supabase_extracted(code: str, frame_count: int) -> None:
                 .update({'is_extracted': True, 'frames': frame_count}) \
                 .eq('code', code) \
                 .execute()
-        log.info(f"✅ Marked is_extracted, frames={frame_count}")
+        log.info(f"Marked is_extracted, frames={frame_count}")
     except Exception as e:
-        log.error(f"❌ Error marking extracted: {e}")
+        log.error(f"Error marking extracted: {e}")
 
 # ─── S3 Helpers ───────────────────────────────────────────────────────────────
 
@@ -123,22 +122,22 @@ def download_video(platform: str, code: str) -> Optional[str]:
     log = get_logger(code)
     key = f"{platform}/{code}/video.mp4"
     for attempt in range(1, S3_RETRIES + 1):
-        fd, tmp_path = tempfile.mkstemp(suffix='.mp4')
+        fd, local_path = tempfile.mkstemp(suffix='.mp4')
         os.close(fd)
         try:
-            s3_client.download_file(S3_BUCKET_VIDEOS, key, tmp_path)
-            log.info(f"📥 Downloaded s3://{S3_BUCKET_VIDEOS}/{key} (attempt {attempt})")
-            return tmp_path
+            s3_client.download_file(S3_BUCKET_VIDEOS, key, local_path)
+            log.info(f"Downloaded {key} (attempt {attempt})")
+            return local_path
         except Exception as e:
-            log.error(f"Attempt {attempt} to download failed: {e}")
-            if os.path.exists(tmp_path):
-                os.remove(tmp_path)
+            log.error(f"Download attempt {attempt} failed: {e}")
+            if os.path.exists(local_path):
+                os.remove(local_path)
             if attempt < S3_RETRIES:
-                time.sleep(S3_RETRY_DELAY / 1000.0)
-    log.error(f"❌ All download attempts failed for {key}")
+                time.sleep(S3_RETRY_DELAY_MS / 1000.0)
+    log.error(f"All download attempts failed for {key}")
     return None
 
-def upload_frames(local_paths: List[str], platform: str, code: str, record_error) -> bool:
+def upload_frames(paths: List[str], platform: str, code: str, record_error) -> bool:
     log = get_logger(code)
 
     def _upload(path: str) -> bool:
@@ -148,7 +147,6 @@ def upload_frames(local_paths: List[str], platform: str, code: str, record_error
 
         if not os.path.exists(path) or os.path.getsize(path) == 0:
             msg = f"Local frame missing or empty: {path}"
-            log.error(f"❌ {msg}")
             record_error(msg)
             return False
 
@@ -156,40 +154,27 @@ def upload_frames(local_paths: List[str], platform: str, code: str, record_error
             try:
                 s3_client.upload_file(path, S3_BUCKET_FRAMES, key)
                 os.remove(path)
-                log.info(f"🚀 Uploaded {key} on attempt {attempt}")
+                log.info(f"Uploaded {key} (attempt {attempt})")
                 return True
-            except ClientError as e:
-                ec = e.response['Error']['Code']
-                em = e.response['Error']['Message']
-                msg = f"S3 upload error ({ec}): {em} on attempt {attempt}"
-                log.error(f"Attempt {attempt} failed for {key}: {em}")
-                record_error(msg)
             except Exception as e:
-                msg = f"Upload exception ({type(e).__name__}): {e}"
-                log.error(f"Attempt {attempt} failed for {key}: {e}")
+                msg = f"S3 upload error on attempt {attempt}: {e}"
+                log.error(msg)
                 record_error(msg)
-
             if attempt < S3_RETRIES:
-                sleep = backoff + random.uniform(0, 0.1 * backoff)
-                log.info(f"Waiting {sleep:.2f}s before retry")
+                sleep = backoff * (1 + random.random()*0.1)
                 time.sleep(sleep)
                 backoff *= 2
 
-        final_msg = f"All {S3_RETRIES} upload attempts failed for {key}"
-        log.error(f"❌ {final_msg}")
-        record_error(final_msg)
+        record_error(f"Failed all {S3_RETRIES} uploads for {key}")
         return False
 
     with ThreadPoolExecutor(max_workers=S3_UPLOAD_THREADS) as pool:
-        futures = {pool.submit(_upload, p): p for p in local_paths}
-        for f in as_completed(futures):
-            if not f.result():
-                return False
-    return True
+        results = pool.map(_upload, paths)
+    return all(results)
 
 # ─── Frame Extraction ────────────────────────────────────────────────────────
 
-def detect_scenes(video_path: str) -> List[Tuple[Any, Any]]:
+def detect_scenes(video_path: str) -> List[Tuple[Any,Any]]:
     manager = SceneManager()
     manager.add_detector(ContentDetector(threshold=SCENE_THRESHOLD))
     manager.detect_scenes(open_video(video_path))
@@ -204,165 +189,141 @@ def extract_key_frames(
 ) -> List[str]:
     log = get_logger(code)
 
-    # 1) Timeout check
+    # Timeout guard
     if context and context.get_remaining_time_in_millis() < MIN_REMAINING_MS:
-        msg = "Aborted extraction: low remaining time"
-        log.warning(f"⚠️ {msg}")
-        record_error(msg)
+        record_error("Aborted: low remaining time")
         return []
 
-    # 2) Open video
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
-        msg = f"Cannot open video: {video_path}"
-        log.error(f"❌ {msg}")
-        record_error(msg)
+        record_error("Cannot open video")
         return []
 
-    # 3) Scene detection
     try:
         scenes = detect_scenes(video_path)
     except Exception as e:
-        msg = f"Scene detection error: {type(e).__name__}: {e}"
-        log.error(f"❌ {msg}")
-        record_error(msg)
+        record_error(f"Scene detection failed: {e}")
         cap.release()
         return []
 
-    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-    log.debug(f"[deep] total frames={total}")
-
-    # 4) Choose indices
-    indices = [(s.get_frames() + e.get_frames()) // 2 for s, e in scenes]
+    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    indices = [
+        (s.get_frames()+e.get_frames())//2
+        for s,e in scenes
+    ]
     if len(indices) < MIN_FRAMES:
-        step = total // (MIN_FRAMES + 1)
-        fallback = [i * step for i in range(1, MIN_FRAMES + 1)]
+        step = max(1, total_frames // (MIN_FRAMES+1))
+        fallback = [i*step for i in range(1, MIN_FRAMES+1)]
         indices = sorted(set(indices + fallback))
-        log.debug(f"[deep] fallback indices={indices}")
 
-    # 5) Extract & write
     os.makedirs(out_dir, exist_ok=True)
     saved = []
-
-    for idx, frm in enumerate(indices):
-        if frm < 0 or frm >= total:
-            msg = f"Frame index out of bounds: {frm}/{total}"
-            log.error(f"❌ {msg}")
-            record_error(msg)
+    for idx, frame_no in enumerate(indices):
+        if frame_no<0 or frame_no>=total_frames:
+            record_error(f"Frame {frame_no} out of bounds")
             continue
-
-        cap.set(cv2.CAP_PROP_POS_FRAMES, frm)
+        cap.set(cv2.CAP_PROP_POS_FRAMES, frame_no)
         ret, frame = cap.read()
-        log.debug(f"read() → ret={ret}, frame_shape={None if frame is None else frame.shape}")
-
         if not ret or frame is None:
-            msg = f"Failed to read frame at {frm}"
-            log.error(f"❌ {msg}")
-            record_error(msg)
+            record_error(f"Failed to read frame at {frame_no}")
             continue
-
         path = os.path.join(out_dir, f"{idx}.jpg")
-        wrote = cv2.imwrite(path, frame)
-        if not wrote or not os.path.exists(path) or os.path.getsize(path) == 0:
-            msg = f"cv2.imwrite failed at frame {frm}"
-            log.error(f"❌ {msg}")
-            record_error(msg)
+        if not cv2.imwrite(path, frame):
+            record_error(f"cv2.imwrite failed at frame {frame_no}")
             continue
-
         saved.append(path)
-
     cap.release()
-    log.info(f"🖼️ Extracted {len(saved)} frames")
+    log.info(f"Extracted {len(saved)} frames")
     return saved
 
 # ─── Record Processing ───────────────────────────────────────────────────────
 
-def process_record(record: Dict[str, Any], context) -> Dict[str, Any]:
-    body = json.loads(record.get('body', '{}'))
-    code = body.get('shortcode')
-    log  = get_logger(code)
+def process_record(record, context):
+    # now each record.body = '{"items":[{"platform":"instagram","code":"ABC123"},…]}'
+    batch = json.loads(record.get('body','{}')).get('items', [])
+    results = []
+    for item in batch:
+        results.append(process_single(item['platform'], item['code'], context))
+    return results
 
-    # Early timeout bail-out
-    if context and context.get_remaining_time_in_millis() < MIN_REMAINING_MS:
-        msg = "Skipped record: low remaining time at start"
-        log.warning(f"⚠️ {msg}")
-        supabase.table('extraction_errors').insert([{'code': code, 'error': msg}]).execute()
-        return {'status': 'skipped', 'shortcode': code, 'message': msg}
-
+def process_single(platform: str, code: str, context) -> Dict[str,Any]:
+    log = get_logger(code)
     errors: List[str] = []
-    record_error = lambda m: errors.append(m)
+    def record_error(msg: str):
+        errors.append(msg)
 
-    # 1) Verify in S3
-    platform = body.get('platform')
-    try:
-        if not s3_video_exists(platform, code):
-            msg = "Video not found in S3"
-            log.info(f"❌ {msg}")
-            supabase.table('insta_content') \
-                   .update({'is_downloaded': False}) \
-                   .eq('code', code) \
-                   .eq('is_downloaded', True) \
-                   .execute()
-            supabase.table('extraction_errors').insert([{'code': code, 'error': msg}]).execute()
-            return {'status': 'skipped', 'shortcode': code, 'message': msg}
-    except Exception as e:
-        msg = f"S3 head_object error: {e}"
-        log.error(f"❌ {msg}")
-        supabase.table('extraction_errors').insert([{'code': code, 'error': msg}]).execute()
-        return {'status': 'skipped', 'shortcode': code, 'message': 'S3 check error'}
+    # 1) Quick timeout bail-out
+    if context and context.get_remaining_time_in_millis() < MIN_REMAINING_MS:
+        record_error("Skipped: low remaining time at start")
+        status = {'status':'skipped','shortcode':code}
+    else:
+        # 2) Check S3
+        try:
+            if not s3_video_exists(platform, code):
+                record_error("Video not found in S3")
+                supabase.table('insta_content') \
+                        .update({'is_downloaded': False}) \
+                        .eq('code', code).execute()
+                status = {'status':'skipped','shortcode':code}
+            else:
+                # 3) Download
+                path = download_video(platform, code)
+                if not path:
+                    record_error("Download failed")
+                    status = {'status':'skipped','shortcode':code}
+                else:
+                    # 4) DB state
+                    downloaded, extracted = fetch_video_info(code)
+                    if extracted:
+                        record_error("Already extracted")
+                        status = {'status':'skipped','shortcode':code}
+                    else:
+                        # 5) Extract & upload
+                        tmp = tempfile.mkdtemp()
+                        try:
+                            frames = extract_key_frames(path, tmp, context, code, record_error)
+                            if not frames or not upload_frames(frames, platform, code, record_error):
+                                raise RuntimeError("Extraction/upload failure")
+                            update_supabase_extracted(code, len(frames))
+                            status = {'status':'extracted','shortcode':code,'frames':len(frames)}
+                        except Exception as e:
+                            record_error(str(e))
+                            status = {'status':'error','shortcode':code,'message':str(e)}
+                        finally:
+                            shutil.rmtree(tmp, ignore_errors=True)
+                            os.remove(path)
+        except Exception as e:
+            record_error(f"Unexpected error: {e}")
+            status = {'status':'error','shortcode':code,'message':str(e)}
 
-    # 2) Download
-    video_path = download_video(platform, code)
-    if not video_path:
-        msg = "Download failed"
-        log.error(f"❌ {msg}")
-        supabase.table('extraction_errors').insert([{'code': code, 'error': msg}]).execute()
-        return {'status': 'skipped', 'shortcode': code, 'message': msg}
-
-    # 3) Supabase state
-    downloaded, extracted = fetch_video_info(code)
-    if not downloaded:
-        record_error("Marked not downloaded in DB")
-        # fall through—will be logged in batch
-    if extracted:
-        msg = "Already extracted"
-        log.info(f"ℹ️ {msg}")
-        shutil.rmtree(os.path.dirname(video_path), ignore_errors=True)
-        os.remove(video_path)
-        return {'status': 'skipped', 'shortcode': code, 'message': msg}
-
-    # 4) Extraction + upload
-    tmp_dir = tempfile.mkdtemp()
-    try:
-        frames = extract_key_frames(video_path, tmp_dir, context, code, record_error)
-        if not frames:
-            raise RuntimeError("No frames extracted")
-        if not upload_frames(frames, platform, code, record_error):
-            raise RuntimeError("Upload failure")
-        update_supabase_extracted(code, len(frames))
-        status = {'status': 'extracted', 'shortcode': code, 'frames': len(frames)}
-    except Exception as e:
-        record_error(str(e))
-        status = {'status': 'error', 'shortcode': code, 'message': str(e)}
-    finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-        os.remove(video_path)
-
-    # 5) Batch insert all errors for this run
+    # 6) Persist all errors
     if errors:
-        supabase.table('extraction_errors') \
-                .insert([{'code': code, 'error': msg} for msg in errors]) \
-                .execute()
+        try:
+            supabase.table('extraction_errors') \
+                    .insert([{'code':code,'error':msg} for msg in errors]) \
+                    .execute()
+        except Exception as e:
+            log.error(f"Failed to persist errors: {e}")
 
     return status
 
 # ─── Lambda Entry Point ─────────────────────────────────────────────────────
 
 def lambda_handler(event, context):
-    records = event.get('Records', [])
+    raw = event.get('Records', [])
     results = []
-    with ThreadPoolExecutor(max_workers=CONCURRENCY_LIMIT) as executor:
-        futures = [executor.submit(process_record, rec, context) for rec in records]
+    with ThreadPoolExecutor(max_workers=CONCURRENCY_LIMIT) as pool:
+        futures = []
+        for rec in raw:
+            try:
+                body = json.loads(rec.get('body','{}'))
+                items = body.get('items', [])
+                for it in items:
+                    futures.append(
+                        pool.submit(process_single, it.get('platform',''), it.get('code',''), context)
+                    )
+            except Exception as e:
+                get_logger().error(f"Bad SQS payload: {e}")
         for f in as_completed(futures):
             results.append(f.result())
-    return {'status': 'completed', 'results': results}
+    return {'status':'completed', 'results': results}
