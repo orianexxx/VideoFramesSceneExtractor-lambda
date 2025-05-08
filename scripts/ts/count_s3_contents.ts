@@ -2,9 +2,9 @@ import {
   S3Client,
   ListObjectsV2Command
 } from '@aws-sdk/client-s3';
-import dotenv from 'dotenv';
 import { writeFileSync } from 'fs';
 import path from 'path';
+import dotenv from 'dotenv';
 dotenv.config();
 
 const BUCKET = process.env.S3_BUCKET_FRAMES || 'oriane-contents';

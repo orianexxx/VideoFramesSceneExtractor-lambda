@@ -4,18 +4,16 @@ import tempfile
 import shutil
 import logging
 import time
-import boto3
-import botocore
 import cv2
 import random
+import boto3
+import botocore
 from botocore.exceptions import ClientError
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import List, Tuple, Optional, Dict, Any
 from scenedetect import open_video, SceneManager
 from scenedetect.detectors import ContentDetector
 from supabase import create_client
-from botocore.exceptions import ClientError
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from logging import LoggerAdapter, Filter, StreamHandler, Formatter
 from dotenv import load_dotenv
 load_dotenv()
@@ -25,20 +23,16 @@ AWS_REGION         = os.getenv('AWS_REGION', 'us-east-1')
 S3_BUCKET_VIDEOS   = os.getenv('S3_BUCKET_VIDEOS', 'oriane-contents')
 S3_BUCKET_FRAMES   = os.getenv('S3_BUCKET_FRAMES', 'oriane-contents')
 S3_RETRIES         = int(os.getenv('S3_RETRIES', '3'))
-S3_RETRY_DELAY     = int(os.getenv('S3_RETRY_DELAY', '1000'))   # ms
+S3_RETRY_DELAY     = int(os.getenv('S3_RETRY_DELAY', '1000'))     # ms
 S3_CONNECT_TIMEOUT = int(os.getenv('S3_CONNECT_TIMEOUT', '10'))   # s
 S3_READ_TIMEOUT    = int(os.getenv('S3_READ_TIMEOUT', '60'))      # s
 S3_UPLOAD_THREADS  = int(os.getenv('S3_UPLOAD_THREADS', '4'))
-
 SUPABASE_URL       = os.getenv('SUPABASE_URL')
 SUPABASE_KEY       = os.getenv('SUPABASE_KEY')
-
 MIN_FRAMES         = int(os.getenv('MIN_FRAMES', '3'))
 SCENE_THRESHOLD    = float(os.getenv('SCENE_THRESHOLD', '27.0'))
-
 CONCURRENCY_LIMIT  = int(os.getenv('CONCURRENCY_LIMIT', '2'))
 MIN_REMAINING_MS   = int(os.getenv('MIN_REMAINING_MS', '60000'))
-
 DEBUG       = os.getenv('DEBUG', 'true').lower()      == 'true'
 DEBUG_DEEP  = os.getenv('DEBUG_DEEP', 'false').lower() == 'true'
 
@@ -225,7 +219,7 @@ def detect_scenes(video_path: str) -> List[Tuple[Any, Any]]:
     return manager.get_scene_list()
 
 def extract_key_frames(video_path: str, out_dir: str, context, code: str) -> List[str]:
-    log = get_logger()
+    log = get_logger(code)
     if context and context.get_remaining_time_in_millis() < MIN_REMAINING_MS:
         log.warning("⚠️ Low remaining time, aborting extraction")
         return []
