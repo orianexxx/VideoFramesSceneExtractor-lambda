@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+
 import os
 import cv2
 import numpy as np
@@ -7,7 +8,7 @@ from glob import glob
 
 # ─── CONFIG ───────────────────────────────────────────────────────────────────
 INPUT_DIR      = '../videos'          # folder of original MP4s
-OUTPUT_DIR     = 'cropped_videos3'     # where to write cropped MP4s
+OUTPUT_DIR     = 'cropped_videos_py'     # where to write cropped MP4s
 SAMPLE_FPS     = 1                    # sample one frame per second
 TOLERANCE      = 5                    # median‐border diff threshold
 EDGE_THRESH    = 10                   # Sobel edge‐mask threshold

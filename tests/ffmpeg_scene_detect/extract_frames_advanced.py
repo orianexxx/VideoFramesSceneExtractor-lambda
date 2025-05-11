@@ -7,7 +7,7 @@ from glob import glob
 
 # ─── Config ──────────────────────────────────────────────────────────────────
 INPUT_DIR       = 'cropped_videos2'
-OUTPUT_DIR      = 'output/cropped_12_advanced'
+OUTPUT_DIR      = 'output/cropped_12_advanced_py'
 MIN_FRAMES      = 4             # at least this many frames per video
 THRESHOLD       = 0.12          # FFmpeg scene threshold
 FFMPEG_PATH     = 'ffmpeg'      # or full path to ffmpeg binary
