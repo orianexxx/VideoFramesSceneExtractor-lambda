@@ -329,8 +329,22 @@ def lambda_handler(event, context):
         items = []
 
     results = []
-    with ThreadPoolExecutor(max_workers=CONCURRENCY_LIMIT) as pool:
-        futures = [ pool.submit(process_single, it, context) for it in items ]
-        for f in as_completed(futures):
-            results.append(f.result())
-    return {'status': 'completed', 'results': results}
+    # Sequential processing (no threads)
+    for item in items:
+        try:
+            res = process_single(item, context)
+        except Exception as e:
+            # Catch any unexpected error so one bad video
+            # doesn't abort the whole batch
+            get_logger(item.get('code')).error(f"Unhandled error: {e}")
+            res = {
+                'shortcode': item.get('code'),
+                'status': 'error',
+                'message': str(e)
+            }
+        results.append(res)
+
+    return {
+        'status': 'completed',
+        'results': results
+    }
