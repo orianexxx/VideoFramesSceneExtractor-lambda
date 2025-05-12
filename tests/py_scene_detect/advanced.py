@@ -131,7 +131,7 @@ def main():
         format="%(asctime)s [%(levelname)s] %(message)s",
         level=logging.INFO
     )
-    input_dir = 'videos'
+    input_dir = '../videos'
     os.makedirs(args.output_dir, exist_ok=True)
     video_files = [
         os.path.join(input_dir, fn)

@@ -44,7 +44,7 @@ def extract_key_frames(video_path, output_dir):
 
 
 def main():
-    input_dir  = 'videos'
+    input_dir  = '../videos'
     output_dir = 'output/simple'
     os.makedirs(output_dir, exist_ok=True)
     for fname in os.listdir(input_dir):

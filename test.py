@@ -26,7 +26,7 @@ def test_bulk_extraction():
     records = [
         {
             "body": json.dumps({
-                "shortcode": code,
+                "code": code,
                 "platform": "instagram"
             })
         }
@@ -42,7 +42,7 @@ def test_single_extraction():
     # Single‐video test
     record = {
         "body": json.dumps({
-            "shortcode": "DE4XhqeSvOu",
+            "code": "DIB0wE1SHVa",
             "platform": "instagram"
         })
     }

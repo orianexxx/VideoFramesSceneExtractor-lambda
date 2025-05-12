@@ -83,7 +83,7 @@ if __name__ == "__main__":
   resolution = 480
   debug_mode = True
 
-  monitored_downloader = InstagramVideoDownloader(download_dir="videos", resolution=resolution, debug=debug_mode)
+  monitored_downloader = InstagramVideoDownloader(download_dir="../videos", resolution=resolution, debug=debug_mode)
 
   async def download_both():
     # Create tasks to ensure they start in parallel
